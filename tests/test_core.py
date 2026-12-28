@@ -59,7 +59,11 @@ class ArchiveTest(unittest.TestCase):
         self.assertIn("未安装", d["text_status"])
 
     def test_ocr_fake_tesseract_real_subprocess(self):
-        fake = self.make("fake-tesseract", "#!/bin/sh\necho '识别出的发票文字'\n")
+        # 假 tesseract 用 .py 脚本：Windows 不能直接 exec 无扩展名 shell 脚本，
+        # run_ocr 对 .py 以当前解释器调用，三平台同一真子进程路径。
+        fake = self.make("fake-tesseract.py",
+                         "import sys; sys.stdout.reconfigure(encoding='utf-8');"
+                         " print('识别出的发票文字')\n")
         os.chmod(fake, os.stat(fake).st_mode | stat.S_IEXEC)
         arc = Archive(os.path.join(self.tmp, "d3"), ocr_cmd=fake)
         d = arc.import_file(self.make("发票.png", b"\x89PNGfake"))
@@ -189,7 +193,8 @@ class ArchiveTest(unittest.TestCase):
         a = self.arc.import_file(self.make("a.txt", "甲"))
         b = self.arc.import_file(self.make("b.txt", "乙"))
         self.assertEqual(len(self.arc.verify()["ok"]), 2)
-        with open(os.path.join(self.arc.files_dir, a["stored_name"]), "w") as f: f.write("篡改")
+        with open(os.path.join(self.arc.files_dir, a["stored_name"]), "w",
+                  encoding="utf-8") as f: f.write("篡改")
         os.remove(os.path.join(self.arc.files_dir, b["stored_name"]))
         v = self.arc.verify()
         self.assertEqual(v["corrupt"], [a["id"]]); self.assertEqual(v["missing"], [b["id"]])
