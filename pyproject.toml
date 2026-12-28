@@ -1,0 +1,6 @@
+[project]
+name = "puppy-archive"
+version = "1.0.0"
+description = "小狗文档归档：文档导入/标签类型/全文搜索/OCR对接/归档规则/导出（无广告）"
+requires-python = ">=3.9"
+dependencies = []
