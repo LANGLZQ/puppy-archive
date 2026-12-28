@@ -1,7 +1,7 @@
 """小狗文档归档核心：导入去重、文本提取、OCR 对接 tesseract、标签/类型/对应方、
 全文倒排搜索（中文 bigram）、归档规则、导出 zip。OCR 没装诚实提示，绝不假装识别。
 """
-import hashlib, json, math, os, re, shutil, subprocess, uuid, zipfile, zlib
+import hashlib, json, math, os, re, shutil, subprocess, sys, uuid, zipfile, zlib
 from collections import Counter
 from datetime import date, datetime, timedelta
 
@@ -45,20 +45,41 @@ def extract_pdf_text(path):
     return " ".join(c for c in chunks if c.strip()).strip()
 
 
+def _ocr_argv_prefix(cmd):
+    """按脚本类型拼调用前缀：.py 用当前解释器、.bat/.cmd 经 cmd.exe、
+    .sh 经 bash，其余直接执行。Windows 不能直接 exec 无扩展名脚本。"""
+    low = str(cmd).lower()
+    if low.endswith(".py"):
+        return [sys.executable, str(cmd)]
+    if low.endswith((".bat", ".cmd")):
+        return [os.environ.get("COMSPEC", "cmd"), "/c", str(cmd)]
+    if low.endswith(".sh"):
+        return ["bash", str(cmd)]
+    return [str(cmd)]
+
+
 def ocr_status(ocr_cmd=None):
     cmd = ocr_cmd or shutil.which("tesseract")
-    return {"installed": bool(cmd), "path": cmd}
+    path_like = cmd and ("/" in str(cmd) or "\\" in str(cmd))
+    return {"installed": bool(cmd) and not (path_like and not os.path.exists(cmd)),
+            "path": cmd}
 
 
 def run_ocr(path, ocr_cmd=None):
     """真调用本地 tesseract；没装返回 (None, 诚实提示)。"""
     cmd = ocr_cmd or shutil.which("tesseract")
-    if not cmd or (os.sep in str(cmd) and not os.path.exists(cmd)):
+    # 路径形态判断不能只看 os.sep：Windows 上 "/nonexistent/x" 不含反斜杠，
+    # 旧判断会漏过并以 WinError 2 冒充“调用失败”而非“未安装”。
+    if not cmd or (("/" in str(cmd) or "\\" in str(cmd))
+                   and not os.path.exists(cmd)):
         return None, "未安装 tesseract，OCR 跳过（未识别）。安装后重新导入即可识别。"
     for lang in ("chi_sim+eng", "eng", None):
-        args = [cmd, path, "stdout"] + (["-l", lang] if lang else [])
+        args = _ocr_argv_prefix(cmd) + [path, "stdout"] + (["-l", lang] if lang else [])
         try:
-            r = subprocess.run(args, capture_output=True, text=True, timeout=120)
+            r = subprocess.run(args, capture_output=True, text=True,
+                               encoding="utf-8", errors="replace", timeout=120)
+        except (FileNotFoundError, NotADirectoryError):
+            return None, "未安装 tesseract，OCR 跳过（未识别）。安装后重新导入即可识别。"
         except Exception as e:
             return None, f"OCR 调用失败：{e}"
         if r.returncode == 0:
